@@ -6,6 +6,8 @@ import { useRouter } from 'expo-router';
 import { useSession } from '../../auth/SessionContext';
 import { getPossibleRides, getRideInfos, Ride } from '../../services/api';
 import AddressLabel from '../shared/AddressLabel';
+import RideMapSearchPanel from '../shared/RideMapSearchPanel';
+import { filterRidesForMap, type RideMapFilters } from '../../services/rideMapSearch';
 
 const RIDE_TYPES: Record<number, string> = {
   0: 'Voiture',
@@ -24,6 +26,8 @@ function formatRideDate(value: string) {
 export default function Map() {
   const mapRef = useRef<MapView>(null);
   const [rides, setRides] = useState<Ride[]>([]);
+  const [allRides, setAllRides] = useState<Ride[]>([]);
+  const [isLoadingRides, setIsLoadingRides] = useState(true);
   const [selectedRide, setSelectedRide] = useState<Ride | null>(null);
   const [rideDetails, setRideDetails] = useState<Awaited<ReturnType<typeof getRideInfos>> | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -62,14 +66,33 @@ export default function Map() {
     let isCurrent = true;
     getPossibleRides(session.token)
       .then((loadedRides) => {
-        if (isCurrent) setRides(loadedRides);
+        if (isCurrent) {
+          setAllRides(loadedRides);
+          setRides(loadedRides);
+        }
       })
-      .catch((e) => console.warn('getPossibleRides a échoué :', e));
+      .catch((e) => console.warn('getPossibleRides a échoué :', e))
+      .finally(() => {
+        if (isCurrent) setIsLoadingRides(false);
+      });
 
     return () => {
       isCurrent = false;
     };
   }, [session?.token]);
+
+  async function searchMapRides(filters: RideMapFilters) {
+    if (!session?.token) throw new Error('Tu dois être connecté pour rechercher des trajets.');
+    const filteredRides = await filterRidesForMap(session.token, allRides, filters);
+    setRides(filteredRides);
+    setSelectedRide(null);
+    return filteredRides.length;
+  }
+
+  function resetMapSearch() {
+    setRides(allRides);
+    setSelectedRide(null);
+  }
 
   useEffect(() => {
     if (!selectedRide || !session?.token) {
@@ -139,6 +162,13 @@ export default function Map() {
           );
         })}
       </MapView>
+      {!isLoadingRides ? (
+        <RideMapSearchPanel
+          onSearch={searchMapRides}
+          onReset={resetMapSearch}
+          onOpen={() => setSelectedRide(null)}
+        />
+      ) : null}
       {selectedRide ? (
         <View style={styles.rideCard}>
           <Pressable
@@ -191,12 +221,12 @@ export default function Map() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  map: { flex: 1 },
+  map: { flex: 1, zIndex: 0 },
   rideCard: {
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 20,
+    bottom: 94,
     padding: 18,
     paddingTop: 22,
     borderRadius: 12,

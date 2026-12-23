@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { View } from 'react-native';
 import {
   MapContainer,
   TileLayer,
@@ -12,6 +13,8 @@ import { useRouter } from 'expo-router';
 import { useSession } from '../../auth/SessionContext';
 import { getRides, getRideInfos, Ride } from '../../services/api';
 import AddressLabel from '../shared/AddressLabel';
+import RideMapSearchPanel from '../shared/RideMapSearchPanel';
+import { filterRidesForMap, type RideMapFilters } from '../../services/rideMapSearch';
 
 const RIDE_TYPES: Record<number, string> = {
   0: 'Voiture',
@@ -48,6 +51,8 @@ export default function Map() {
   const { session } = useSession();
   const [position, setPosition] = useState<[number, number] | null>(null);
   const [rides, setRides] = useState<Ride[]>([]);
+  const [allRides, setAllRides] = useState<Ride[]>([]);
+  const [isLoadingRides, setIsLoadingRides] = useState(true);
   const [selectedRide, setSelectedRide] = useState<Ride | null>(null);
   const [rideDetails, setRideDetails] = useState<Awaited<ReturnType<typeof getRideInfos>> | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -64,10 +69,36 @@ export default function Map() {
   useEffect(() => {
     if (!session?.token) return;
 
+    let active = true;
     getRides(session.token)
-      .then(setRides)
-      .catch((e) => console.warn('getRides a échoué :', e));
+      .then((loadedRides) => {
+        if (active) {
+          setAllRides(loadedRides);
+          setRides(loadedRides);
+        }
+      })
+      .catch((e) => console.warn('getRides a échoué :', e))
+      .finally(() => {
+        if (active) setIsLoadingRides(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [session?.token]);
+
+  async function searchMapRides(filters: RideMapFilters) {
+    if (!session?.token) throw new Error('Tu dois être connecté pour rechercher des trajets.');
+    const filteredRides = await filterRidesForMap(session.token, allRides, filters);
+    setRides(filteredRides);
+    setSelectedRide(null);
+    return filteredRides.length;
+  }
+
+  function resetMapSearch() {
+    setRides(allRides);
+    setSelectedRide(null);
+  }
 
   useEffect(() => {
     if (!selectedRide || !session?.token) {
@@ -107,10 +138,11 @@ export default function Map() {
         rel="stylesheet"
         href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       />
+      <View style={styles.container}>
       <MapContainer
         center={position ?? DEFAULT_POSITION}
         zoom={13}
-        style={{ height: '100%', width: '100%' }}
+        style={{ height: '100%', width: '100%', zIndex: 0 }}
       >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -241,6 +273,18 @@ export default function Map() {
           );
         })}
       </MapContainer>
+      {!isLoadingRides ? (
+        <RideMapSearchPanel
+          onSearch={searchMapRides}
+          onReset={resetMapSearch}
+          onOpen={() => setSelectedRide(null)}
+        />
+      ) : null}
+      </View>
     </>
   );
 }
+
+const styles = {
+  container: { flex: 1, position: 'relative' as const },
+};
