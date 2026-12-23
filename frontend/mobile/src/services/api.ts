@@ -166,8 +166,9 @@ export interface RideInfosStop {
   user_id: number;
 }
 
-interface RideInfos {
+export interface RideInfos {
   user_id: number;
+  user_tel: string;
   ride_id?: number;
   ride_start: string;
   ride_goal_time: string;

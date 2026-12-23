@@ -9,6 +9,7 @@ venv/
 .env
 .env.*
 !.env.example
+expo-env.d.ts
 
 # OS / IDE
 .DS_Store

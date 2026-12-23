@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Button, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSession } from '../../auth/SessionContext';
+import AddressField from './AddressField';
+import { reverseGeocode, type AddressLocation } from '../../services/geocoding';
 import {
   deleteMyAccount,
   getMyInfos,
@@ -14,8 +16,10 @@ export default function Account() {
   const [hasProfile, setHasProfile] = useState(false);
   const [name, setName] = useState('');
   const [tel, setTel] = useState('');
-  const [lat, setLat] = useState('');
-  const [lng, setLng] = useState('');
+  const [address, setAddress] = useState('');
+  const [location, setLocation] = useState<AddressLocation | null>(null);
+  const [savedAddress, setSavedAddress] = useState('');
+  const [savedLocation, setSavedLocation] = useState<AddressLocation | null>(null);
   const [ics, setIcs] = useState('');
   const [message, setMessage] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -28,14 +32,33 @@ export default function Account() {
     let active = true;
 
     getMyInfos(session.token)
-      .then((profile) => {
+      .then(async (profile) => {
         if (!active) return;
         setHasProfile(true);
         setName(profile.user_name);
         setTel(profile.user_tel);
-        setLat(profile.lat == null ? '' : String(profile.lat));
-        setLng(profile.lng == null ? '' : String(profile.lng));
         setIcs(profile.user_ics ?? '');
+        if (profile.lat !== null && profile.lng !== null) {
+          const currentLocation: AddressLocation = {
+            label: '',
+            lat: profile.lat,
+            lng: profile.lng,
+          };
+          setLocation(currentLocation);
+          setSavedLocation(currentLocation);
+          try {
+            const label = await reverseGeocode(profile.lat, profile.lng);
+            if (active && label) {
+              const resolvedLocation = { ...currentLocation, label };
+              setAddress(label);
+              setSavedAddress(label);
+              setLocation(resolvedLocation);
+              setSavedLocation(resolvedLocation);
+            }
+          } catch {
+            if (active) setMessage('Adresse du profil non disponible; la position enregistrée est conservée.');
+          }
+        }
       })
       .catch((error: unknown) => {
         if (active) setMessage(error instanceof Error ? error.message : 'Impossible de charger le compte.');
@@ -54,19 +77,16 @@ export default function Account() {
       return;
     }
 
-    const latitude = lat.trim() ? Number(lat) : undefined;
-    const longitude = lng.trim() ? Number(lng) : undefined;
-    if ((latitude === undefined) !== (longitude === undefined)) {
-      setMessage('Renseignez les deux coordonnées ou laissez-les toutes les deux vides.');
+    const addressChanged = address.trim() !== savedAddress.trim();
+    if (addressChanged && address.trim() && !location) {
+      setMessage('Recherche et sélectionne une adresse dans les suggestions.');
       return;
     }
-    if (
-      (latitude !== undefined && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90)) ||
-      (longitude !== undefined && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180))
-    ) {
-      setMessage('Les coordonnées ne sont pas valides.');
+    if (addressChanged && !address.trim() && savedLocation) {
+      setMessage('Sélectionne une nouvelle adresse; la position du profil ne peut pas être effacée ici.');
       return;
     }
+    const locationToSave = location ?? savedLocation;
 
     setIsSaving(true);
     setMessage('');
@@ -75,8 +95,10 @@ export default function Account() {
         user_name: name.trim(),
         user_tel: tel.trim(),
         user_ics: ics.trim(),
-        ...(latitude !== undefined && longitude !== undefined ? { lat: latitude, lng: longitude } : {}),
+        ...(locationToSave ? { lat: locationToSave.lat, lng: locationToSave.lng } : {}),
       });
+      setSavedAddress(address.trim());
+      setSavedLocation(locationToSave);
       setMessage('Modifications enregistrées.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Impossible d’enregistrer les modifications.');
@@ -121,14 +143,19 @@ export default function Account() {
               <Text style={styles.label}>Téléphone</Text>
               <TextInput style={styles.input} value={tel} onChangeText={setTel} placeholder="Téléphone" keyboardType="phone-pad" textAlign="center" />
             </View>
-            <View style={styles.field}>
-              <Text style={styles.label}>Latitude</Text>
-              <TextInput style={styles.input} value={lat} onChangeText={setLat} placeholder="Latitude" keyboardType="decimal-pad" textAlign="center" />
-            </View>
-            <View style={styles.field}>
-              <Text style={styles.label}>Longitude</Text>
-              <TextInput style={styles.input} value={lng} onChangeText={setLng} placeholder="Longitude" keyboardType="decimal-pad" textAlign="center" />
-            </View>
+            <AddressField
+              label="Adresse de départ habituelle"
+              value={address}
+              placeholder="Ex. 10 rue Victor Hugo, Bayonne"
+              onChangeText={(text) => {
+                setAddress(text);
+                setLocation(null);
+              }}
+              onSelect={(selectedLocation) => {
+                setAddress(selectedLocation.label);
+                setLocation(selectedLocation);
+              }}
+            />
             <View style={styles.field}>
               <Text style={styles.label}>Calendrier ICS</Text>
               <TextInput style={styles.input} value={ics} onChangeText={setIcs} placeholder="Lien du calendrier" autoCapitalize="none" textAlign="center" />

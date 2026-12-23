@@ -326,15 +326,18 @@ pub async fn get_ride_infos(Data(pool): Data<&PgPool>, Json(json): Json<Value>) 
         .await
         .map_err(|_| poem::Error::from_string("ERROR: Cannot find user from token", StatusCode::UNAUTHORIZED))?;
 
-    let row: Option<(i32, DateTime<Utc>, DateTime<Utc>, f64, f64, f64, f64, i32)> = sqlx::query_as(
-        "SELECT user_id, ride_start, ride_goal_time, lat_start, lng_start, lat_end, lng_end, type FROM ride WHERE ride_id = $1"
+    let row: Option<(i32, DateTime<Utc>, DateTime<Utc>, f64, f64, f64, f64, i32, String)> = sqlx::query_as(
+        "SELECT ride.user_id, ride_start, ride_goal_time, lat_start, lng_start, lat_end, lng_end, type, users.user_tel
+         FROM ride
+         JOIN users ON users.user_id = ride.user_id
+         WHERE ride_id = $1"
     )
     .bind(ride_id as i32)
     .fetch_optional(pool)
     .await
     .map_err(internal_err)?;
 
-    let (user_id, ride_start, ride_goal_time, lat_start, lng_start, lat_end, lng_end, ride_type) = row.ok_or_else(|| poem::Error::from_string("ERROR: Cannot find ride from id", StatusCode::NOT_FOUND))?;
+    let (user_id, ride_start, ride_goal_time, lat_start, lng_start, lat_end, lng_end, ride_type, user_tel) = row.ok_or_else(|| poem::Error::from_string("ERROR: Cannot find ride from id", StatusCode::NOT_FOUND))?;
 
     let stops: Vec<(i32, i32, f64, f64, i32, i32)> = sqlx::query_as(
         "SELECT stop_id, user_id, stop_lat, stop_lng, stop_order, status
@@ -361,6 +364,7 @@ pub async fn get_ride_infos(Data(pool): Data<&PgPool>, Json(json): Json<Value>) 
 
     Ok(Json(json!({
         "user_id": user_id,
+        "user_tel": user_tel,
         "ride_start": ride_start.to_rfc3339(),
         "ride_goal_time": ride_goal_time.to_rfc3339(),
         "lat_start": lat_start,

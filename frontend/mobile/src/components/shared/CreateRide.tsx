@@ -3,6 +3,8 @@ import { Alert, Button, Platform, ScrollView, StyleSheet, Text, TextInput, Touch
 import { useRouter } from 'expo-router';
 import { useSession } from '../../auth/SessionContext';
 import { createRide } from '../../services/api';
+import AddressField from './AddressField';
+import type { AddressLocation } from '../../services/geocoding';
 
 const TRANSPORT_TYPES = [
     { id: 0, label: 'Voiture' },
@@ -52,10 +54,10 @@ export default function CreateRide() {
     const [nSeats, setNSeats] = useState('1');
     const [rideStart, setRideStart] = useState('');
     const [rideGoalTime, setRideGoalTime] = useState('');
-    const [latStart, setLatStart] = useState('');
-    const [lngStart, setLngStart] = useState('');
-    const [latEnd, setLatEnd] = useState('');
-    const [lngEnd, setLngEnd] = useState('');
+    const [startAddress, setStartAddress] = useState('');
+    const [endAddress, setEndAddress] = useState('');
+    const [startLocation, setStartLocation] = useState<AddressLocation | null>(null);
+    const [endLocation, setEndLocation] = useState<AddressLocation | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     async function onSubmit() {
@@ -64,8 +66,11 @@ export default function CreateRide() {
             return;
         }
 
-        if (!rideStart || !rideGoalTime || !latStart || !lngStart || !latEnd || !lngEnd) {
-            showAlert('Champs manquants', 'Merci de remplir toutes les informations du trajet.');
+        if (!rideStart || !rideGoalTime || !startLocation || !endLocation) {
+            showAlert(
+                'Champs manquants',
+                'Renseigne les horaires et sélectionne les adresses de départ et d’arrivée dans les résultats.'
+            );
             return;
         }
 
@@ -89,10 +94,10 @@ export default function CreateRide() {
                 n_seats: parsedSeats,
                 ride_start: rideStartIso,
                 ride_goal_time: rideGoalTimeIso,
-                lat_start: Number(latStart),
-                lng_start: Number(lngStart),
-                lat_end: Number(latEnd),
-                lng_end: Number(lngEnd),
+                lat_start: startLocation.lat,
+                lng_start: startLocation.lng,
+                lat_end: endLocation.lat,
+                lng_end: endLocation.lng,
             });
 
             showAlert('Succès', `Ton trajet #${response.ride_id} a bien été publié !`);
@@ -159,35 +164,33 @@ export default function CreateRide() {
                 />
 
                 <Text style={styles.subtitle}>Point de départ</Text>
-                <TextInput
-                    style={styles.input}
-                    placeholder="Latitude départ (ex: 43.49)"
-                    keyboardType="numeric"
-                    value={latStart}
-                    onChangeText={setLatStart}
-                />
-                <TextInput
-                    style={styles.input}
-                    placeholder="Longitude départ (ex: -1.47)"
-                    keyboardType="numeric"
-                    value={lngStart}
-                    onChangeText={setLngStart}
+                <AddressField
+                    label="Adresse de départ"
+                    value={startAddress}
+                    placeholder="Ex. Gare de Bayonne"
+                    onChangeText={(text) => {
+                        setStartAddress(text);
+                        setStartLocation(null);
+                    }}
+                    onSelect={(selectedLocation) => {
+                        setStartAddress(selectedLocation.label);
+                        setStartLocation(selectedLocation);
+                    }}
                 />
 
                 <Text style={styles.subtitle}>Point d'arrivée</Text>
-                <TextInput
-                    style={styles.input}
-                    placeholder="Latitude arrivée (ex: 43.51)"
-                    keyboardType="numeric"
-                    value={latEnd}
-                    onChangeText={setLatEnd}
-                />
-                <TextInput
-                    style={styles.input}
-                    placeholder="Longitude arrivée (ex: -1.67)"
-                    keyboardType="numeric"
-                    value={lngEnd}
-                    onChangeText={setLngEnd}
+                <AddressField
+                    label="Adresse d’arrivée"
+                    value={endAddress}
+                    placeholder="Ex. Campus Montaury, Anglet"
+                    onChangeText={(text) => {
+                        setEndAddress(text);
+                        setEndLocation(null);
+                    }}
+                    onSelect={(selectedLocation) => {
+                        setEndAddress(selectedLocation.label);
+                        setEndLocation(selectedLocation);
+                    }}
                 />
             </View>
 

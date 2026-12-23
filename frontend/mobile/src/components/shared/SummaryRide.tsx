@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Button, ScrollView, StyleSheet, Text, View } 
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSession } from '../../auth/SessionContext';
 import { getRideInfos, type RideInfos } from '../../services/api';
+import AddressLabel from './AddressLabel';
 
 export default function SummaryRide() {
   const router = useRouter();
@@ -47,8 +48,14 @@ export default function SummaryRide() {
         <Text style={styles.text}>Type de trajet : {ride?.type ?? '...'}</Text>
         <Text style={styles.text}>Départ prévu : {ride?.ride_start ?? '...'}</Text>
         <Text style={styles.text}>Durée estimée : {ride?.ride_goal_time ?? '...'}</Text>
-        <Text style={styles.text}>Départ : Lat {ride?.lat_start ?? '...'}, Lng {ride?.lng_start ?? '...'}</Text>
-        <Text style={styles.text}>Arrivée : Lat {ride?.lat_end ?? '...'}, Lng {ride?.lng_end ?? '...'}</Text>
+        {ride ? (
+          <>
+            <Text style={styles.text}>Départ :</Text>
+            <AddressLabel lat={ride.lat_start} lng={ride.lng_start} style={styles.text} />
+            <Text style={styles.text}>Arrivée :</Text>
+            <AddressLabel lat={ride.lat_end} lng={ride.lng_end} style={styles.text} />
+          </>
+        ) : null}
         <Text style={styles.text}>Nombre d'arrêts : {ride?.stops.length ?? 0}</Text>
       </View>
       <Button title="Retour à l'accueil" onPress={() => router.push('/')} />

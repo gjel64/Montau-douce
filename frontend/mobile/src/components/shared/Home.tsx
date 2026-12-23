@@ -12,7 +12,14 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    if (!session?.token) return;
+    if (!session?.token) {
+      setIsLoading(false);
+      return;
+    }
+
+    setInfos(null);
+    setError('');
+    setIsLoading(true);
     let active = true;
 
     getMyInfos(session.token)

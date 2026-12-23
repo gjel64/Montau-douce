@@ -13,6 +13,9 @@ import {
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import { useSession } from '../../auth/SessionContext';
+import AddressField from './AddressField';
+import AddressLabel from './AddressLabel';
+import { reverseGeocode, type AddressLocation } from '../../services/geocoding';
 import {
   ApiError,
   createStop,
@@ -23,10 +26,10 @@ import {
   type RideInfos,
 } from '../../services/api';
 
-// Coordonnées du Campus de Montaury (Anglet)
-const CAMPUS_MONTAURY = {
-  lat: '43.4793',
-  lng: '-1.5146',
+const CAMPUS_MONTAURY: AddressLocation = {
+  label: 'Campus Montaury, Anglet',
+  lat: 43.4793,
+  lng: -1.5146,
 };
 
 const RADIUS_OPTIONS = [300, 500, 1000, 2000];
@@ -37,9 +40,6 @@ const RIDE_TYPE_LABELS: Record<number, string> = {
   2: 'BUS',
   3: 'À PIED',
 };
-
-// Sur iOS, "numeric" n'a ni le "-" ni la virgule : on prend le clavier complet
-const COORD_KEYBOARD = Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
 
 function showAlert(title: string, message: string) {
   if (Platform.OS === 'web') {
@@ -59,18 +59,6 @@ function getDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: numbe
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Math.round(R * c);
-}
-
-// Convertit une saisie ("43,47" ou "43.47") en nombre.
-// Renvoie null si le champ est vide, invalide ou hors plage.
-function parseCoord(value: string, min: number, max: number): number | null {
-  const trimmed = value.trim();
-  if (trimmed === '') return null;
-
-  const n = Number(trimmed.replace(',', '.'));
-  if (Number.isNaN(n) || n < min || n > max) return null;
-
-  return n;
 }
 
 // Convertit "08:30" ou "08h30" (ou une date ISO) en date UTC ISO attendue par Rust
@@ -102,10 +90,10 @@ export default function SearchRide() {
   const router = useRouter();
   const { session, signOut } = useSession();
 
-  const [latStart, setLatStart] = useState('');
-  const [lngStart, setLngStart] = useState('');
-  const [latEnd, setLatEnd] = useState(CAMPUS_MONTAURY.lat);
-  const [lngEnd, setLngEnd] = useState(CAMPUS_MONTAURY.lng);
+  const [startAddress, setStartAddress] = useState('');
+  const [startLocation, setStartLocation] = useState<AddressLocation | null>(null);
+  const [endAddress, setEndAddress] = useState(CAMPUS_MONTAURY.label);
+  const [endLocation, setEndLocation] = useState<AddressLocation | null>(CAMPUS_MONTAURY);
   const [arrivalTime, setArrivalTime] = useState('');
   const [radius, setRadius] = useState<number>(500);
 
@@ -125,9 +113,23 @@ export default function SearchRide() {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status === 'granted') {
           const loc = await Location.getCurrentPositionAsync({});
+          const currentLocation = {
+            lat: loc.coords.latitude,
+            lng: loc.coords.longitude,
+            label: 'Ma position actuelle',
+          };
           if (active) {
-            setLatStart(loc.coords.latitude.toFixed(5));
-            setLngStart(loc.coords.longitude.toFixed(5));
+            setStartLocation(currentLocation);
+            setStartAddress(currentLocation.label);
+            try {
+              const label = await reverseGeocode(currentLocation.lat, currentLocation.lng);
+              if (active && label) {
+                setStartLocation({ ...currentLocation, label });
+                setStartAddress(label);
+              }
+            } catch {
+              if (active) setError('Adresse GPS indisponible; la position actuelle reste sélectionnée.');
+            }
           }
           return;
         }
@@ -137,13 +139,30 @@ export default function SearchRide() {
 
       if (session?.token) {
         getMyInfos(session.token)
-          .then((infos) => {
+          .then(async (infos) => {
             if (active && infos.lat !== null && infos.lng !== null) {
-              setLatStart(String(infos.lat));
-              setLngStart(String(infos.lng));
+              const savedLocation = { lat: infos.lat, lng: infos.lng, label: '' };
+              setStartLocation(savedLocation);
+              try {
+                const label = await reverseGeocode(infos.lat, infos.lng);
+                if (active) {
+                  const location = { ...savedLocation, label: label ?? 'Position enregistrée' };
+                  setStartLocation(location);
+                  setStartAddress(location.label);
+                }
+              } catch {
+                if (active) {
+                  setStartAddress('Position enregistrée');
+                  setError('Adresse du profil indisponible; la position enregistrée reste sélectionnée.');
+                }
+              }
             }
           })
-          .catch(() => {});
+          .catch((error: unknown) => {
+            if (active) {
+              setError(error instanceof Error ? error.message : 'Impossible de charger la position du profil.');
+            }
+          });
       }
     })();
 
@@ -160,24 +179,38 @@ export default function SearchRide() {
     }
     setError('');
     const loc = await Location.getCurrentPositionAsync({});
-    setLatStart(loc.coords.latitude.toFixed(5));
-    setLngStart(loc.coords.longitude.toFixed(5));
+    const currentLocation = {
+      lat: loc.coords.latitude,
+      lng: loc.coords.longitude,
+      label: 'Ma position actuelle',
+    };
+    setStartLocation(currentLocation);
+    setStartAddress(currentLocation.label);
+    try {
+      const label = await reverseGeocode(currentLocation.lat, currentLocation.lng);
+      if (label) {
+        setStartLocation({ ...currentLocation, label });
+        setStartAddress(label);
+      }
+    } catch (requestError: unknown) {
+      setError(
+        requestError instanceof Error
+          ? `Position sélectionnée, mais son adresse n’a pas pu être trouvée : ${requestError.message}`
+          : 'Position sélectionnée, mais son adresse n’a pas pu être trouvée.'
+      );
+    }
   }
 
   async function onSearch() {
     if (!session?.token) return;
 
-    const latE = parseCoord(latEnd, -90, 90);
-    const lngE = parseCoord(lngEnd, -180, 180);
-    if (latE === null || lngE === null) {
-      setError('Les coordonnées de destination sont invalides.');
+    if (!endLocation) {
+      setError('Recherche et sélectionne une adresse de destination dans les résultats.');
       return;
     }
 
-    const latS = latStart.trim() ? parseCoord(latStart, -90, 90) : undefined;
-    const lngS = lngStart.trim() ? parseCoord(lngStart, -180, 180) : undefined;
-    if (latS === null || lngS === null) {
-      setError('Les coordonnées de départ sont invalides.');
+    if (startAddress.trim() && !startLocation) {
+      setError('Recherche et sélectionne une adresse de départ dans les résultats.');
       return;
     }
 
@@ -197,11 +230,10 @@ export default function SearchRide() {
 
     try {
       const rides = await getPossibleRides(session.token, {
-        lat_end: latE,
-        lng_end: lngE,
+        lat_end: endLocation.lat,
+        lng_end: endLocation.lng,
         radius,
-        ...(latS !== undefined ? { lat_start: latS } : {}),
-        ...(lngS !== undefined ? { lng_start: lngS } : {}),
+        ...(startLocation ? { lat_start: startLocation.lat, lng_start: startLocation.lng } : {}),
         ...(arrivalTimeIso ? { arrival_time: arrivalTimeIso } : {}),
       });
 
@@ -236,10 +268,8 @@ export default function SearchRide() {
   async function handleJoinRide(rideId: number, existingStopsCount: number) {
     if (!session?.token) return;
 
-    const lat = parseCoord(latStart, -90, 90);
-    const lng = parseCoord(lngStart, -180, 180);
-    if (lat === null || lng === null) {
-      setError('Renseigne un point de départ valide pour définir ton point de rendez-vous.');
+    if (!startLocation) {
+      setError('Sélectionne une adresse de départ pour définir ton point de rendez-vous.');
       return;
     }
 
@@ -249,8 +279,8 @@ export default function SearchRide() {
     try {
       const { stop_id } = await createStop(session.token, {
         ride_id: rideId,
-        stop_lat: lat,
-        stop_lng: lng,
+        stop_lat: startLocation.lat,
+        stop_lng: startLocation.lng,
         stop_order: existingStopsCount + 1,
       });
 
@@ -278,8 +308,8 @@ export default function SearchRide() {
     }
   }
 
-  const startLat = parseCoord(latStart, -90, 90);
-  const startLng = parseCoord(lngStart, -180, 180);
+  const startLat = startLocation?.lat ?? null;
+  const startLng = startLocation?.lng ?? null;
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
@@ -294,61 +324,50 @@ export default function SearchRide() {
 
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.label}>Point de départ (et lieu de prise en charge)</Text>
+            <Text style={styles.label}>Point de départ et de prise en charge</Text>
             <Pressable onPress={handleUseCurrentLocation}>
               <Text style={styles.linkText}>Ma position GPS</Text>
             </Pressable>
           </View>
-
-          <View style={styles.rowInputs}>
-            <TextInput
-              style={[styles.input, styles.halfInput]}
-              placeholder="Latitude départ"
-              placeholderTextColor="#8B9993"
-              keyboardType={COORD_KEYBOARD}
-              value={latStart}
-              onChangeText={setLatStart}
-            />
-            <TextInput
-              style={[styles.input, styles.halfInput]}
-              placeholder="Longitude départ"
-              placeholderTextColor="#8B9993"
-              keyboardType={COORD_KEYBOARD}
-              value={lngStart}
-              onChangeText={setLngStart}
-            />
-          </View>
+          <AddressField
+            label="Adresse de départ"
+            value={startAddress}
+            placeholder="Ex. Gare de Bayonne"
+            onChangeText={(text) => {
+              setStartAddress(text);
+              setStartLocation(null);
+            }}
+            onSelect={(location) => {
+              setStartAddress(location.label);
+              setStartLocation(location);
+            }}
+          />
 
           <View style={styles.rowBetween}>
             <Text style={styles.label}>Destination</Text>
             <Pressable
               onPress={() => {
-                setLatEnd(CAMPUS_MONTAURY.lat);
-                setLngEnd(CAMPUS_MONTAURY.lng);
+                setEndAddress(CAMPUS_MONTAURY.label);
+                setEndLocation(CAMPUS_MONTAURY);
               }}
             >
               <Text style={styles.linkText}>Campus Montaury</Text>
             </Pressable>
           </View>
 
-          <View style={styles.rowInputs}>
-            <TextInput
-              style={[styles.input, styles.halfInput]}
-              placeholder="Latitude arrivée"
-              placeholderTextColor="#8B9993"
-              keyboardType={COORD_KEYBOARD}
-              value={latEnd}
-              onChangeText={setLatEnd}
-            />
-            <TextInput
-              style={[styles.input, styles.halfInput]}
-              placeholder="Longitude arrivée"
-              placeholderTextColor="#8B9993"
-              keyboardType={COORD_KEYBOARD}
-              value={lngEnd}
-              onChangeText={setLngEnd}
-            />
-          </View>
+          <AddressField
+            label="Adresse d’arrivée"
+            value={endAddress}
+            placeholder="Ex. Campus Montaury, Anglet"
+            onChangeText={(text) => {
+              setEndAddress(text);
+              setEndLocation(null);
+            }}
+            onSelect={(location) => {
+              setEndAddress(location.label);
+              setEndLocation(location);
+            }}
+          />
 
           <Text style={styles.label}>Rayon autour du départ : {radius} m</Text>
           <View style={styles.radiusContainer}>
@@ -449,9 +468,10 @@ export default function SearchRide() {
                   </Text>
                 ) : null}
 
-                <Text style={styles.coordsText}>
-                  Départ : ({ride.lat_start.toFixed(4)}, {ride.lng_start.toFixed(4)})
-                </Text>
+                <Text style={styles.coordsText}>Départ</Text>
+                <AddressLabel lat={ride.lat_start} lng={ride.lng_start} style={styles.coordsText} />
+                <Text style={styles.coordsText}>Arrivée</Text>
+                <AddressLabel lat={ride.lat_end} lng={ride.lng_end} style={styles.coordsText} />
 
                 {infos ? (
                   <Text style={styles.coordsText}>
@@ -557,13 +577,6 @@ const styles = StyleSheet.create({
     color: '#C45C3C',
     fontSize: 13,
     fontWeight: '600',
-  },
-  rowInputs: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  halfInput: {
-    flex: 1,
   },
   input: {
     minHeight: 44,
